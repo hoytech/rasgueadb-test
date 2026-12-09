@@ -1249,6 +1249,52 @@ int main() {
         assert_zerocopy(env.lmdb_env.get_internal_map(), view->buf);
     }
 
+    {
+        auto txn = env.txn_rw();
+
+        env.insert_MyNewTable(txn, 1, 123);
+        env.insert_MyNewTable(txn, 2, 19823);
+        env.insert_MyNewTable(txn, 3, 123);
+        env.insert_MyNewTable(txn, 4, 329);
+
+        std::vector<uint64_t> ids;
+
+        env.foreach_MyNewTable__finished(txn, [&](auto &view){
+            //std::cout << view.primaryKeyId << " (" << view.finished() << ")" << std::endl;
+            ids.push_back(view.primaryKeyId);
+            return true;
+        }, true, MAX_U64);
+
+        verify(ids == std::vector<uint64_t>({2, 4, 3, 1}));
+
+        txn.abort();
+    }
+
+    {
+        auto txn = env.txn_rw();
+
+        env.insert_MyNewTable(txn, 1, 123);
+        env.insert_MyNewTable(txn, 2, 19823);
+        env.insert_MyNewTable(txn, 3, 123);
+        env.insert_MyNewTable(txn, 4, MAX_U64);
+        env.insert_MyNewTable(txn, 5, MAX_U64);
+        env.insert_MyNewTable(txn, 6, MAX_U64);
+        env.insert_MyNewTable(txn, 7, MAX_U64);
+        env.insert_MyNewTable(txn, 8, 329);
+
+        std::vector<uint64_t> ids;
+
+        env.foreach_MyNewTable__finished(txn, [&](auto &view){
+            //std::cout << view.primaryKeyId << " (" << view.finished() << ")\n";
+            ids.push_back(view.primaryKeyId);
+            return true;
+        }, true, MAX_U64);
+
+        verify(ids == std::vector<uint64_t>({7, 6, 5, 4, 2, 8, 3, 1}));
+
+        txn.abort();
+    }
+
 
 
     //// Uncomment the following line to check if CLOEXEC is working. You should *not* see a line like:

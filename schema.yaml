@@ -133,3 +133,9 @@ tables:
 
     indices:
       someStr: true
+
+  MyNewTable:
+    fields:
+      - name: track
+      - name: finished
+        index: true
