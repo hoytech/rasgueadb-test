@@ -1249,6 +1249,8 @@ int main() {
         assert_zerocopy(env.lmdb_env.get_internal_map(), view->buf);
     }
 
+    // Dup handling in with reverse+starting point
+
     {
         auto txn = env.txn_rw();
 
@@ -1260,7 +1262,6 @@ int main() {
         std::vector<uint64_t> ids;
 
         env.foreach_MyNewTable__finished(txn, [&](auto &view){
-            //std::cout << view.primaryKeyId << " (" << view.finished() << ")" << std::endl;
             ids.push_back(view.primaryKeyId);
             return true;
         }, true, MAX_U64);
@@ -1285,7 +1286,6 @@ int main() {
         std::vector<uint64_t> ids;
 
         env.foreach_MyNewTable__finished(txn, [&](auto &view){
-            //std::cout << view.primaryKeyId << " (" << view.finished() << ")\n";
             ids.push_back(view.primaryKeyId);
             return true;
         }, true, MAX_U64);
@@ -1295,6 +1295,322 @@ int main() {
         txn.abort();
     }
 
+
+    // Iteration edge cases
+
+    {
+        auto txn = env.txn_ro();
+
+        // Iterate over table with starting point above all records
+
+        {
+            std::vector<uint64_t> ids;
+
+            env.foreach_SomeRecord(txn, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, false, 1000);
+
+            verify(ids == std::vector<uint64_t>({}));
+        }
+
+        // Iterate over table with starting point below all records
+
+        {
+            std::vector<uint64_t> ids;
+
+            env.foreach_SomeRecord(txn, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, false, 10);
+
+            verify(ids == std::vector<uint64_t>({50, 53, 60, 70, 75, 99}));
+        }
+
+        // Iterate over table in reverse with starting point below all records
+
+        {
+            std::vector<uint64_t> ids;
+
+            env.foreach_SomeRecord(txn, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, true, 10);
+
+            verify(ids == std::vector<uint64_t>({}));
+        }
+
+        // Iterate over index keys with starting point above all records
+
+        {
+            std::vector<std::string> ids;
+
+            env.foreachKey_Person__fullNameLC(txn, [&](auto key){
+                ids.push_back(std::string(key));
+                return true;
+            }, false, "zzzz");
+
+            verify(ids == std::vector<std::string>({}));
+        }
+
+        // Iterate over index keys in reverse with starting point above all records
+
+        {
+            std::vector<std::string> ids;
+
+            env.foreachKey_Person__fullNameLC(txn, [&](auto key){
+                ids.push_back(std::string(key));
+                return true;
+            }, true, "zzzz");
+
+            verify(ids == std::vector<std::string>({"sam", "john", "alice"}));
+        }
+
+        // Iterate over index keys in reverse with starting point below all records
+
+        {
+            std::vector<std::string> ids;
+
+            env.foreachKey_Person__fullNameLC(txn, [&](auto key){
+                ids.push_back(std::string(key));
+                return true;
+            }, true, "aaa");
+
+            verify(ids == std::vector<std::string>({}));
+        }
+    }
+
+    // Iterate over index with starting point
+
+    {
+        auto txn = env.txn_rw();
+
+        env.insert_MyNewTable(txn, 1, 123);
+        env.insert_MyNewTable(txn, 2, 19823);
+        env.insert_MyNewTable(txn, 3, 123);
+        env.insert_MyNewTable(txn, 4, MAX_U64);
+        env.insert_MyNewTable(txn, 5, MAX_U64);
+        env.insert_MyNewTable(txn, 6, MAX_U64);
+        env.insert_MyNewTable(txn, 7, MAX_U64);
+        env.insert_MyNewTable(txn, 8, 329);
+
+        auto checkIndex = [&](bool reverse, std::optional<uint64_t> startKey, std::vector<uint64_t> expected){
+            std::vector<uint64_t> ids;
+
+            env.foreach_MyNewTable__finished(txn, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, reverse, startKey);
+
+            verify(ids == expected);
+        };
+
+        checkIndex(false, std::nullopt, {1, 3, 8, 2, 4, 5, 6, 7});
+        checkIndex(true, std::nullopt, {7, 6, 5, 4, 2, 8, 3, 1});
+
+        // Starting point below all records
+
+        checkIndex(false, 1, {1, 3, 8, 2, 4, 5, 6, 7});
+        checkIndex(true, 1, {});
+
+        // Starting point between records
+
+        checkIndex(false, 200, {8, 2, 4, 5, 6, 7});
+        checkIndex(true, 200, {3, 1});
+
+        // Starting point exactly matches records with dups
+
+        checkIndex(false, MAX_U64, {4, 5, 6, 7});
+        checkIndex(true, MAX_U64, {7, 6, 5, 4, 2, 8, 3, 1});
+
+        {
+            std::vector<uint64_t> ids;
+            uint64_t count = 0;
+
+            env.foreach_MyNewTable__finished(txn, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, true, MAX_U64, &count);
+
+            verify(ids == std::vector<uint64_t>({7, 6, 5, 4, 2, 8, 3, 1}));
+            verify(count == 8);
+        }
+
+        txn.abort();
+    }
+
+    // Iterate over index with starting point above all records
+
+    {
+        auto txn = env.txn_rw();
+
+        env.insert_MyNewTable(txn, 1, 10);
+        env.insert_MyNewTable(txn, 2, 20);
+        env.insert_MyNewTable(txn, 3, 30);
+
+        auto checkIndex = [&](bool reverse, std::optional<uint64_t> startKey, std::vector<uint64_t> expected){
+            std::vector<uint64_t> ids;
+
+            env.foreach_MyNewTable__finished(txn, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, reverse, startKey);
+
+            verify(ids == expected);
+        };
+
+        checkIndex(false, 99, {});
+        checkIndex(true, 99, {3, 2, 1});
+
+        txn.abort();
+    }
+
+    // Iterate over empty table and index
+
+    {
+        auto txn = env.txn_ro();
+
+        std::vector<uint64_t> ids;
+
+        env.foreach_MyNewTable(txn, [&](auto &view){
+            ids.push_back(view.primaryKeyId);
+            return true;
+        });
+
+        verify(ids == std::vector<uint64_t>({}));
+
+        ids.clear();
+
+        env.foreach_MyNewTable(txn, [&](auto &view){
+            ids.push_back(view.primaryKeyId);
+            return true;
+        }, true);
+
+        verify(ids == std::vector<uint64_t>({}));
+
+        ids.clear();
+
+        env.foreach_MyNewTable__finished(txn, [&](auto &view){
+            ids.push_back(view.primaryKeyId);
+            return true;
+        });
+
+        verify(ids == std::vector<uint64_t>({}));
+
+        ids.clear();
+
+        env.foreach_MyNewTable__finished(txn, [&](auto &view){
+            ids.push_back(view.primaryKeyId);
+            return true;
+        }, true);
+
+        verify(ids == std::vector<uint64_t>({}));
+
+        ids.clear();
+
+        env.foreach_MyNewTable__finished(txn, [&](auto &view){
+            ids.push_back(view.primaryKeyId);
+            return true;
+        }, false, 1);
+
+        verify(ids == std::vector<uint64_t>({}));
+
+        ids.clear();
+
+        env.foreach_MyNewTable__finished(txn, [&](auto &view){
+            ids.push_back(view.primaryKeyId);
+            return true;
+        }, true, 1);
+
+        verify(ids == std::vector<uint64_t>({}));
+    }
+
+    // Iterate over custom comparator index in reverse with starting point
+
+    {
+        auto txn = env.txn_ro();
+
+        auto check = [&](std::string_view startKey, std::vector<uint64_t> expected){
+            std::vector<uint64_t> ids;
+
+            env.foreach_CustomComp__descByCreated(txn, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, true, startKey);
+
+            verify(ids == expected);
+        };
+
+        // Starting point exactly matches a key
+
+        check(makeKey_StringUint64("bbbb", 1001), {1, 3, 8, 7, 5, 2});
+        check(makeKey_StringUint64("aaaa", 1234), {5, 2});
+
+        // Starting point between keys
+
+        check(makeKey_StringUint64("bbbb", 0), {5, 2});
+        check(makeKey_StringUint64("cccc", 0), {4, 6, 1, 3, 8, 7, 5, 2});
+
+        // Starting point above all records
+
+        check(makeKey_StringUint64("dddd", 0), {9, 4, 6, 1, 3, 8, 7, 5, 2});
+    }
+
+    // Iterate over dups with starting point
+
+    {
+        auto txn = env.txn_rw();
+
+        env.insert_MyNewTable(txn, 1, 123);
+        env.insert_MyNewTable(txn, 2, 19823);
+        env.insert_MyNewTable(txn, 3, 123);
+        env.insert_MyNewTable(txn, 4, MAX_U64);
+        env.insert_MyNewTable(txn, 5, MAX_U64);
+        env.insert_MyNewTable(txn, 6, MAX_U64);
+        env.insert_MyNewTable(txn, 7, MAX_U64);
+        env.insert_MyNewTable(txn, 8, 329);
+
+        auto checkDup = [&](bool reverse, std::optional<uint64_t> startingPoint, std::vector<uint64_t> expected){
+            std::vector<uint64_t> ids;
+
+            env.foreachDup_MyNewTable__finished(txn, 123, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, reverse, startingPoint);
+
+            verify(ids == expected);
+        };
+
+        checkDup(false, std::nullopt, {1, 3});
+        checkDup(true, std::nullopt, {3, 1});
+
+        // Starting point exactly matches a dup
+
+        checkDup(false, 1, {1, 3});
+        checkDup(false, 3, {3});
+        checkDup(true, 3, {3, 1});
+        checkDup(true, 1, {1});
+
+        // Starting point above all dups
+
+        checkDup(false, 4, {});
+        checkDup(true, 4, {3, 1});
+
+        {
+            std::vector<uint64_t> ids;
+            uint64_t count = 0;
+
+            env.foreachDup_MyNewTable__finished(txn, 123, [&](auto &view){
+                ids.push_back(view.primaryKeyId);
+                return true;
+            }, true, 3, &count);
+
+            verify(ids == std::vector<uint64_t>({3, 1}));
+            verify(count == 2);
+        }
+
+        txn.abort();
+    }
 
 
     //// Uncomment the following line to check if CLOEXEC is working. You should *not* see a line like:
