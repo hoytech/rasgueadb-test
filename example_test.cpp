@@ -1249,6 +1249,50 @@ int main() {
         assert_zerocopy(env.lmdb_env.get_internal_map(), view->buf);
     }
 
+    // Records with default values are not indexed (integers)
+
+    {
+        auto txn = env.txn_rw();
+
+        env.insert_MyNewTable(txn, 1, 123);
+        env.insert_MyNewTable(txn, 2, 0);
+        env.insert_MyNewTable(txn, 3, 123);
+        env.insert_MyNewTable(txn, 4, 329);
+
+        std::vector<uint64_t> ids;
+
+        env.foreach_MyNewTable__finished(txn, [&](auto &view){
+            ids.push_back(view.primaryKeyId);
+            return true;
+        });
+
+        verify(ids == std::vector<uint64_t>({1, 3, 4}));
+
+        txn.abort();
+    }
+
+    // Records with default values are not indexed (strings)
+
+    {
+        auto txn = env.txn_rw();
+
+        env.insert_MyNewTable2(txn, 1, "hello");
+        env.insert_MyNewTable2(txn, 2, "world");
+        env.insert_MyNewTable2(txn, 3, "");
+        env.insert_MyNewTable2(txn, 4, "hello");
+
+        std::vector<uint64_t> ids;
+
+        env.foreach_MyNewTable2__someStr(txn, [&](auto &view){
+            ids.push_back(view.primaryKeyId);
+            return true;
+        });
+
+        verify(ids == std::vector<uint64_t>({1, 4, 2}));
+
+        txn.abort();
+    }
+
     // Dup handling in with reverse+starting point
 
     {

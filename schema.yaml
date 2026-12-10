@@ -139,3 +139,10 @@ tables:
       - name: track
       - name: finished
         index: true
+
+  MyNewTable2:
+    fields:
+      - name: track
+      - name: someStr
+        type: string
+        index: true
